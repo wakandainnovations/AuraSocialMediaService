@@ -17,8 +17,9 @@ week started, or you edited it), upserts its entries into tracked_releases:
 * "tmdb" entries: keyed by tmdb_id. An existing row gets its TMDB-owned fields refreshed; a new row
   is inserted only for an Indian language, and starts excluded unless the language is auto-tracked.
   entity_name, keywords and the exclusion flag are never changed (they belong to the admin UI).
-  A new row's keywords are the title's hashtag and phrase forms; a one-word title that is a common
-  word ("Relax", "High") is saved as "<Title> Movie" instead (see scripts/common_words.txt).
+  A new row's keywords are the title's hashtag and phrase forms. A title made only of common words
+  ("Relax", "High", "Pizza Boys", "Mr. Jack", "Pinnale") is saved as "<Title> Movie" instead (see
+  scripts/common_words.txt, which also lists everyday Indian-language words).
 * "manual" entries: keyed by entity_name (default: the title), source = 'MANUAL'. Only title and
   release_date (YYYY-MM-DD) are required. Optional: entity_name, original_title, language, keywords,
   context_terms, track_from, track_until, poster_path, genres, runtime, director, production_company.
@@ -57,8 +58,9 @@ FILE_NAME = re.compile(r"releases-(\d{4})-W(\d{2})\.json$")
 DEFAULT_INDIAN_LANGUAGES = ("hindi,tamil,telugu,kannada,malayalam,marathi,bengali,punjabi,gujarati,odia,"
                             "assamese,bhojpuri,urdu,sanskrit,konkani,tulu,maithili,rajasthani")
 DEFAULT_AUTO_TRACK_LANGUAGES = "tamil,telugu,kannada,malayalam"
-# A one-word title found in this list of frequently used English words ("Relax", "High", "Legacy")
-# is too common to search for on its own, so its keywords get COMMON_TITLE_SUFFIX ("Relax Movie").
+# A title whose every word is in this list of frequently used English words and transliterated
+# everyday Indian-language words ("Relax", "High", "Pizza Boys", "Mr. Jack", "Pinnale") is too common
+# to search for on its own, so its keywords get COMMON_TITLE_SUFFIX ("Relax Movie", "Pizza Boys Movie").
 # Rarer English words that are also titles (Jailer, Coolie, Kaithi) are deliberately not in it.
 # Override with tracking.common.words.file.
 DEFAULT_COMMON_WORDS_FILE = str(SCRIPT_DIR / "common_words.txt")
@@ -290,20 +292,40 @@ def _letters_digits(s: str) -> str:
     return "".join(ch for ch in s if unicodedata.category(ch)[0] in "LN")
 
 
+# A title word: letters/digits, keeping an apostrophe inside it ("Dad's" is one word, not "Dad" + "s").
+_TITLE_WORD = re.compile(r"[^\W_]+(?:['\u2019][^\W_]+)*")
+
+
+def _is_common_word(word: str, common_words: frozenset) -> bool:
+    """True for a listed word, its plural ("boys", "parties", "matches") or its possessive ("dad's").
+    A word with a digit never is: "Signal at 11:30" or "Bala 369" is distinctive enough as it is."""
+    w = re.sub(r"['\u2019]s$", "", word.lower())
+    if any(ch.isdigit() for ch in w):
+        return False
+    if w in common_words:
+        return True
+    return ((w.endswith("ies") and w[:-3] + "y" in common_words)
+            or (w.endswith("es") and w[:-2] in common_words)
+            or (w.endswith("s") and w[:-1] in common_words))
+
+
 def _with_common_suffix(t: str, common_words: frozenset) -> str:
-    """"Relax" -> "Relax Movie" when the title is a single common word; anything else unchanged."""
-    words = re.findall(r"[^\W_]+", t)
-    if len(words) == 1 and words[0].lower() in common_words:
+    """"Relax" -> "Relax Movie", "Pizza Boys" -> "Pizza Boys Movie" when every word of the title is
+    common (_is_common_word); anything else unchanged. A one-word title drops its punctuation ("Ah!")."""
+    words = _TITLE_WORD.findall(t)
+    if not words or not all(_is_common_word(w, common_words) for w in words):
+        return t
+    if len(words) == 1:
         return f"{words[0]} {COMMON_TITLE_SUFFIX}"
-    return t
+    return f"{t.strip()} {COMMON_TITLE_SUFFIX}"
 
 
 def default_keywords(title: Optional[str], original_title: Optional[str],
                      common_words: frozenset = frozenset()) -> str:
     """Hashtag form ("Mr. Lucky" -> "MrLucky") plus the plain spaced title for phrase search.
     A non-Latin original title is skipped (it would mostly add noise to the OR'd queries).
-    A single common-word title gets the suffix ("Relax" -> "RelaxMovie,Relax Movie"), since the
-    bare word would match far too many unrelated posts."""
+    A title of only common words gets the suffix ("Relax" -> "RelaxMovie,Relax Movie", "Mr. Jack" ->
+    "MrJackMovie,Mr. Jack Movie"), since the bare words would match far too many unrelated posts."""
     by_lower: Dict[str, str] = {}
     for t in (title, original_title):
         if not t or not t.strip() or not _is_latin_text(t):

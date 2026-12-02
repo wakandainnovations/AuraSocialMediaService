@@ -36,10 +36,30 @@ class DefaultKeywordsTest(unittest.TestCase):
         self.assertEqual("AhMovie,Ah Movie", rfl.default_keywords("Ah!", None, common))
         self.assertEqual("LEGACYMovie,LEGACY Movie", rfl.default_keywords("LEGACY", None, common))
 
-    def test_uncommon_or_multi_word_title_gets_no_suffix(self):
+    def test_title_with_an_uncommon_word_gets_no_suffix(self):
         common = frozenset({"relax", "high", "school"})
         self.assertEqual("Chandrahaasa", rfl.default_keywords("Chandrahaasa", None, common))
-        self.assertEqual("HighSchool,High School", rfl.default_keywords("High School", None, common))
+        self.assertEqual("HighChandrahaasa,High Chandrahaasa", rfl.default_keywords("High Chandrahaasa", None, common))
+
+    def test_multi_word_title_of_common_words_gets_movie_suffix(self):
+        common = frozenset({"high", "school", "mr", "jack", "pizza", "boy", "marriage", "party", "dad", "little", "friend"})
+        self.assertEqual("HighSchoolMovie,High School Movie", rfl.default_keywords("High School", None, common))
+        self.assertEqual("MrJackMovie,Mr. Jack Movie", rfl.default_keywords("Mr. Jack", None, common))
+        self.assertEqual("PizzaBoysMovie,Pizza Boys Movie", rfl.default_keywords("Pizza Boys", None, common))
+        self.assertEqual("MarriagePartyMovie,Marriage Party Movie", rfl.default_keywords("Marriage Party", None, common))
+        self.assertEqual("DadsLittleFriendMovie,Dad's Little Friend Movie",
+                         rfl.default_keywords("Dad's Little Friend", None, common))
+
+    def test_plurals_and_possessives_count_as_common(self):
+        common = frozenset({"boy", "party", "match", "dad"})
+        for word in ("boys", "Parties", "matches", "dad's", "Dad’s"):
+            self.assertTrue(rfl._is_common_word(word, common), word)
+        self.assertFalse(rfl._is_common_word("toys", common))
+
+    def test_title_with_a_number_gets_no_suffix(self):
+        common = frozenset({"signal", "at", "bala"})
+        self.assertEqual("Signalat1130,Signal at 11 30", rfl.default_keywords("Signal at 11:30", None, common))
+        self.assertEqual("Bala369,Bala 369", rfl.default_keywords("Bala 369", None, common))
 
     def test_suffix_applies_per_title(self):
         self.assertEqual("PulseMovie,Pulse Movie,PulseTheReturn,Pulse The Return",
@@ -62,6 +82,14 @@ class CommonWordsTest(unittest.TestCase):
             self.assertIn(word, common)
         for title in ("jailer", "coolie", "kaithi", "kantara", "pushpa", "jawan"):
             self.assertNotIn(title, common)
+
+    def test_bundled_list_suffixes_generic_and_vernacular_titles(self):
+        common = rfl.Settings({}).common_words
+        for title in ("Mr. Jack", "Pizza Boys", "Marriage Party", "Delivery Boy", "Love Seasons",
+                      "Pinnale", "Naa Naa", "Niram"):
+            self.assertTrue(rfl.default_keywords(title, None, common).endswith(" Movie"), title)
+        for title in ("Jana Nayagan", "Kantara", "Signal at 11:30", "Chandrahaasa"):
+            self.assertFalse(rfl.default_keywords(title, None, common).endswith(" Movie"), title)
 
     def test_settings_read_both_properties(self):
         s = rfl.Settings({"tracking.common.words.file": "", "tracking.common.title.words": "Relax,High"})

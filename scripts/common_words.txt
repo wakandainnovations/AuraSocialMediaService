@@ -1,5 +1,5 @@
-# Common English words: a one-word movie title found here is tracked as "<Title> Movie"
-# (see tracking.common.words.file). One lower-case word per line; # starts a comment.
+# Common English words (and, at the end, everyday Indian-language words): a movie title made only of these words
+# (plurals and possessives count, e.g. "Pizza Boys") is tracked as "<Title> Movie" (see tracking.common.words.file). One lower-case word per line; # starts a comment.
 # Add a word if its bare title draws too many unrelated posts; remove one that's rarely used on its own.
 a
 about
@@ -173,6 +173,7 @@ bill
 bird
 birth
 birthday
+biryani
 bit
 bite
 bitter
@@ -249,6 +250,7 @@ build
 building
 bullet
 bunch
+burger
 burn
 burst
 bury
@@ -299,6 +301,7 @@ center
 central
 century
 certain
+chai
 chain
 chair
 challenge
@@ -492,6 +495,7 @@ delay
 delete
 delight
 deliver
+delivery
 delta
 demand
 deny
@@ -549,6 +553,7 @@ doubt
 down
 download
 dozen
+dr
 draft
 drag
 dragon
@@ -1008,6 +1013,7 @@ island
 issue
 it
 item
+jack
 jacket
 jackpot
 jail
@@ -1250,6 +1256,9 @@ mouth
 move
 movement
 movie
+mr
+mrs
+ms
 much
 mud
 murder
@@ -1425,6 +1434,7 @@ pipe
 pirate
 pitch
 pity
+pizza
 place
 plague
 plain
@@ -2232,3 +2242,124 @@ youth
 zero
 zombie
 zone
+
+# ---- Everyday words in Indian languages, transliterated as people type them (Tamil, Malayalam, Telugu,
+# Kannada, Hindi). A title made only of these ("Pinnale" = "behind", "Naa Naa", "Niram" = "colour") draws
+# posts that just use the word, so it gets the " Movie" suffix like an English common word. Add a word when a
+# vernacular title's posts turn out to be mostly off-topic (analyser content_intent 'irrelevant').
+# Tamil
+naan
+nee
+avan
+aval
+ivan
+ival
+enna
+inga
+anga
+ippo
+romba
+nalla
+sema
+illa
+irukku
+vaa
+poda
+podi
+amma
+appa
+anna
+akka
+thambi
+machan
+machi
+nanba
+nanban
+kadhal
+anbe
+kanna
+kannu
+veedu
+ooru
+saami
+raja
+rani
+thala
+# Malayalam
+pinnale
+munnale
+niram
+njan
+ente
+ninte
+ningal
+nammal
+chetta
+chettan
+chechi
+mone
+mole
+ivide
+avide
+ippol
+entha
+enthu
+alle
+ille
+sneham
+adipoli
+# Telugu
+nenu
+nuvvu
+meeru
+enti
+emi
+ela
+chala
+bagundi
+nanna
+prema
+manchi
+abbai
+ammayi
+# Kannada
+naanu
+neenu
+yaake
+hege
+chennagide
+guru
+maga
+magane
+preethi
+beku
+beda
+# Hindi
+naa
+dil
+pyaar
+pyar
+ishq
+mohabbat
+dost
+dosti
+yaar
+yaari
+zindagi
+ghar
+maa
+papa
+beta
+bhai
+didi
+jaan
+chalo
+accha
+kya
+hai
+nahi
+raat
+sapna
+khushi
+dard
+aaj
