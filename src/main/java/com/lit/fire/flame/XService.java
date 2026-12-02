@@ -42,6 +42,11 @@ public class XService implements SocialMediaScanner {
 //    private static final String API_URL = "https://api.twitter.com/2";
     private static final String API_URL = "https://api.x.com/2";
     private static int numberOfPosts;
+    // Polls never read posts older than this many hours (x.api.lookback.hours), not even on a
+    // movie's first poll, when there is no since_id yet and search/recent would reach back 7 days.
+    private static int lookbackHours = 24;
+    // Twitter snowflake epoch (2010-11-04T01:42:54.657Z); a tweet id's top bits are ms since then.
+    private static final long SNOWFLAKE_EPOCH_MS = 1288834974657L;
     // Set when X answers 402 (the developer account has no credits left); cleared by the next
     // successful request. XApiFirstFailover moves X to Apify while it's set.
     private static volatile String creditOutage;
@@ -66,6 +71,7 @@ public class XService implements SocialMediaScanner {
 
         ACCESS_TOKEN = properties.getProperty("x.access_token");
         numberOfPosts = AppProperties.getIntProperty("number.of.posts", 10);
+        lookbackHours = AppProperties.getIntProperty("x.api.lookback.hours", 24);
 
         if (ACCESS_TOKEN == null || ACCESS_TOKEN.equals("YOUR_ACCESS_TOKEN")) {
             System.err.println("Error: Please configure your X API credentials in the secrets.properties file.");
@@ -101,6 +107,11 @@ public class XService implements SocialMediaScanner {
         // SME Recommendation: Pass since_id to avoid duplicate ingestion (tracked per entity).
         // Read the baseline once and apply it to every chunk so no chunk misses tweets.
         String lastPostId = DatabaseService.getLastXPostId(entity);
+        // Never reach back further than the lookback window: the request's since_id is whichever
+        // is newer, the saved one or the window's start. The saved since_id is left as is.
+        String windowFloorId = snowflakeIdAt(System.currentTimeMillis() - lookbackHours * 3_600_000L);
+        String sinceId = (lastPostId == null || lastPostId.trim().isEmpty() || lastPostId.equalsIgnoreCase("null"))
+                ? windowFloorId : maxId(lastPostId.trim(), windowFloorId);
 
         // Advance the entity's since_id only after all chunks are processed (using the max newest_id
         // seen), so a crash mid-cycle can't skip tweets the remaining chunks would have caught.
@@ -110,13 +121,8 @@ public class XService implements SocialMediaScanner {
 
         for (List<String> chunk : chunks) {
             String encodedQuery = URLEncoder.encode(buildQuery(chunk), StandardCharsets.UTF_8);
-            String searchUrl = String.format("%s/tweets/search/recent?query=%s&tweet.fields=%s&expansions=%s&user.fields=%s&max_results=%d",
-                    API_URL, encodedQuery, fields, expansions, userFields, numberOfPosts);
-
-            if (lastPostId != null && !lastPostId.trim().isEmpty() && !lastPostId.equalsIgnoreCase("null")) {
-                searchUrl = String.format("%s/tweets/search/recent?query=%s&since_id=%s&tweet.fields=%s&expansions=%s&user.fields=%s&max_results=%d",
-                        API_URL, encodedQuery, lastPostId, fields, expansions, userFields, numberOfPosts);
-            }
+            String searchUrl = String.format("%s/tweets/search/recent?query=%s&since_id=%s&tweet.fields=%s&expansions=%s&user.fields=%s&max_results=%d",
+                    API_URL, encodedQuery, sinceId, fields, expansions, userFields, numberOfPosts);
             JsonObject response;
             try {
                 response = sendRequest(searchUrl);
@@ -250,6 +256,11 @@ public class XService implements SocialMediaScanner {
             chunks.add(current);
         }
         return chunks;
+    }
+
+    /** The smallest tweet id X could assign at {@code epochMs} (sequence and worker bits zero). */
+    static String snowflakeIdAt(long epochMs) {
+        return String.valueOf((epochMs - SNOWFLAKE_EPOCH_MS) << 22);
     }
 
     // Returns the larger of two numeric snowflake id strings (compared by length, then lexically),
