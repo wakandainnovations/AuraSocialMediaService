@@ -30,6 +30,43 @@ class DefaultKeywordsTest(unittest.TestCase):
     def test_comma_in_title_never_splits_into_two_keywords(self):
         self.assertEqual(["HelloWorld", "Hello World"], rfl.split_list(rfl.default_keywords("Hello, World", None)))
 
+    def test_common_single_word_title_gets_movie_suffix(self):
+        common = frozenset({"relax", "ah", "legacy"})
+        self.assertEqual("RelaxMovie,Relax Movie", rfl.default_keywords("Relax", "Relax", common))
+        self.assertEqual("AhMovie,Ah Movie", rfl.default_keywords("Ah!", None, common))
+        self.assertEqual("LEGACYMovie,LEGACY Movie", rfl.default_keywords("LEGACY", None, common))
+
+    def test_uncommon_or_multi_word_title_gets_no_suffix(self):
+        common = frozenset({"relax", "high", "school"})
+        self.assertEqual("Chandrahaasa", rfl.default_keywords("Chandrahaasa", None, common))
+        self.assertEqual("HighSchool,High School", rfl.default_keywords("High School", None, common))
+
+    def test_suffix_applies_per_title(self):
+        self.assertEqual("PulseMovie,Pulse Movie,PulseTheReturn,Pulse The Return",
+                         rfl.default_keywords("Pulse", "Pulse: The Return", frozenset({"pulse"})))
+
+
+class CommonWordsTest(unittest.TestCase):
+    def test_file_and_extra_words_are_merged_lower_cased(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "words"
+            f.write_text("# comment\nRelax\nhigh\n\n", encoding="utf-8")
+            self.assertEqual({"relax", "high", "train"}, rfl.load_common_words(str(f), " Train ,"))
+
+    def test_missing_file_falls_back_to_extra_words(self):
+        self.assertEqual({"pulse"}, rfl.load_common_words("/nonexistent/words", "Pulse"))
+
+    def test_bundled_list_suffixes_everyday_words_only(self):
+        common = rfl.Settings({}).common_words
+        for word in ("relax", "high", "train", "ah", "pulse", "legacy"):
+            self.assertIn(word, common)
+        for title in ("jailer", "coolie", "kaithi", "kantara", "pushpa", "jawan"):
+            self.assertNotIn(title, common)
+
+    def test_settings_read_both_properties(self):
+        s = rfl.Settings({"tracking.common.words.file": "", "tracking.common.title.words": "Relax,High"})
+        self.assertEqual({"relax", "high"}, s.common_words)
+
 
 class FileParsingTest(unittest.TestCase):
     def write(self, d, name, data):

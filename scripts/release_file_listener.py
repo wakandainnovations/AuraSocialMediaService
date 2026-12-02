@@ -17,6 +17,8 @@ week started, or you edited it), upserts its entries into tracked_releases:
 * "tmdb" entries: keyed by tmdb_id. An existing row gets its TMDB-owned fields refreshed; a new row
   is inserted only for an Indian language, and starts excluded unless the language is auto-tracked.
   entity_name, keywords and the exclusion flag are never changed (they belong to the admin UI).
+  A new row's keywords are the title's hashtag and phrase forms; a one-word title that is a common
+  word ("Relax", "High") is saved as "<Title> Movie" instead (see scripts/common_words.txt).
 * "manual" entries: keyed by entity_name (default: the title), source = 'MANUAL'. Only title and
   release_date (YYYY-MM-DD) are required. Optional: entity_name, original_title, language, keywords,
   context_terms, track_from, track_until, poster_path, genres, runtime, director, production_company.
@@ -55,6 +57,12 @@ FILE_NAME = re.compile(r"releases-(\d{4})-W(\d{2})\.json$")
 DEFAULT_INDIAN_LANGUAGES = ("hindi,tamil,telugu,kannada,malayalam,marathi,bengali,punjabi,gujarati,odia,"
                             "assamese,bhojpuri,urdu,sanskrit,konkani,tulu,maithili,rajasthani")
 DEFAULT_AUTO_TRACK_LANGUAGES = "tamil,telugu,kannada,malayalam"
+# A one-word title found in this list of frequently used English words ("Relax", "High", "Legacy")
+# is too common to search for on its own, so its keywords get COMMON_TITLE_SUFFIX ("Relax Movie").
+# Rarer English words that are also titles (Jailer, Coolie, Kaithi) are deliberately not in it.
+# Override with tracking.common.words.file.
+DEFAULT_COMMON_WORDS_FILE = str(SCRIPT_DIR / "common_words.txt")
+COMMON_TITLE_SUFFIX = "Movie"
 # Exact text matters: a row excluded with this reason is restored when TMDB dates the movie again.
 REMOVED_REASON = "Auto-excluded: no India theatrical release on TMDB anymore (postponed?) - restore to track"
 IST = dt.timezone(dt.timedelta(hours=5, minutes=30))
@@ -95,6 +103,23 @@ class Settings:
         self.auto_track = {l.lower() for l in split_list(props.get("tracking.auto.track.languages",
                                                                     DEFAULT_AUTO_TRACK_LANGUAGES))}
         self.files_dir = props.get("release.files.dir") or "releases"
+        self.common_words = load_common_words(props.get("tracking.common.words.file", DEFAULT_COMMON_WORDS_FILE),
+                                              props.get("tracking.common.title.words"))
+
+
+def load_common_words(path: Optional[str], extra: Optional[str]) -> frozenset:
+    """Lower-cased words from the word list file (one per line, # comments; blank path = none) plus
+    the extra comma-separated words. A missing file is logged, not fatal: only the extra words are used."""
+    words = {w.lower() for w in split_list(extra)}
+    if path:
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as f:
+                words.update(line.strip().lower() for line in f
+                             if line.strip() and not line.lstrip().startswith("#"))
+        except OSError as e:
+            log(f"Common-word list {path} unreadable ({e}); only tracking.common.title.words get the "
+                f"{COMMON_TITLE_SUFFIX!r} suffix.")
+    return frozenset(words)
 
 
 def jdbc_to_dsn(secrets: Dict[str, str]) -> Optional[str]:
@@ -265,13 +290,25 @@ def _letters_digits(s: str) -> str:
     return "".join(ch for ch in s if unicodedata.category(ch)[0] in "LN")
 
 
-def default_keywords(title: Optional[str], original_title: Optional[str]) -> str:
+def _with_common_suffix(t: str, common_words: frozenset) -> str:
+    """"Relax" -> "Relax Movie" when the title is a single common word; anything else unchanged."""
+    words = re.findall(r"[^\W_]+", t)
+    if len(words) == 1 and words[0].lower() in common_words:
+        return f"{words[0]} {COMMON_TITLE_SUFFIX}"
+    return t
+
+
+def default_keywords(title: Optional[str], original_title: Optional[str],
+                     common_words: frozenset = frozenset()) -> str:
     """Hashtag form ("Mr. Lucky" -> "MrLucky") plus the plain spaced title for phrase search.
-    A non-Latin original title is skipped (it would mostly add noise to the OR'd queries)."""
+    A non-Latin original title is skipped (it would mostly add noise to the OR'd queries).
+    A single common-word title gets the suffix ("Relax" -> "RelaxMovie,Relax Movie"), since the
+    bare word would match far too many unrelated posts."""
     by_lower: Dict[str, str] = {}
     for t in (title, original_title):
         if not t or not t.strip() or not _is_latin_text(t):
             continue
+        t = _with_common_suffix(t, common_words)
         compact = _letters_digits(t)
         if compact:
             by_lower.setdefault(compact.lower(), compact)
@@ -344,7 +381,7 @@ def upsert_tmdb(cur, r: dict, s: Settings) -> bool:
         "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'media.movie', 'TMDB', %s, %s, %s, %s, "
         "CASE WHEN %s THEN NOW() END, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING",
         (r["tmdb_id"], unique_entity_name(cur, r), r["title"], r["original_title"], r["language"],
-         r["release_date"], start, end, default_keywords(r["title"], r["original_title"]), r["popularity"],
+         r["release_date"], start, end, default_keywords(r["title"], r["original_title"], s.common_words), r["popularity"],
          r["poster_path"], auto_exclude, reason, auto_exclude, r["context_terms"], r["genres"], r["runtime"], r["director"], r["production_company"]))
     return cur.rowcount > 0
 
@@ -387,7 +424,7 @@ def upsert_manual(cur, m: dict, s: Settings) -> str:
         "track_until, keywords, category, source, poster_path, context_terms, genres, runtime, director, "
         "production_company) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, 'media.movie', 'MANUAL', %s, %s, %s, %s, %s, %s)",
         (m["entity_name"], m["title"], m["original_title"], m["language"], m["release_date"], start, end,
-         m["keywords"] or default_keywords(m["title"], m["original_title"]), m["poster_path"], m["context_terms"],
+         m["keywords"] or default_keywords(m["title"], m["original_title"], s.common_words), m["poster_path"], m["context_terms"],
          m["genres"], m["runtime"], m["director"], m["production_company"]))
     return "inserted"
 
