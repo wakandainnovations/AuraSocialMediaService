@@ -124,7 +124,8 @@ class TrackedEntityScheduler {
 
     private final String label;
     private final long maxInitialDelaySeconds;
-    private final ReleaseDayScope scope;
+    // Volatile: XReleaseDaySplit widens Apify's scope while the X API has no credits.
+    private volatile ReleaseDayScope scope;
     private final long baseIntervalSeconds;
     private final long maxIntervalSeconds;
     private final long skipRetrySeconds;
@@ -206,6 +207,11 @@ class TrackedEntityScheduler {
             poll.scheduleIn(initialDelay);
             System.out.println("[" + label + "] Queued '" + entity + "' " + keywords + " (initial delay " + initialDelay + "s).");
         }
+    }
+
+    /** Changes which entities are polled; takes effect before each poll and at the next sync. */
+    void setScope(ReleaseDayScope scope) {
+        this.scope = scope;
     }
 
     /** Stops polling every entity (the next sync queues them again). */

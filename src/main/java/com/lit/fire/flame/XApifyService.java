@@ -716,6 +716,11 @@ public class XApifyService implements SocialMediaScanner {
         }
     }
 
+    /** Changes which tracked movies are polled (by release date); applied by the next scan(). */
+    void setScope(TrackedEntityScheduler.ReleaseDayScope scope) {
+        entitySchedule.setScope(scope);
+    }
+
     /** Stops polling and refreshing until the next scan(). */
     void pause() {
         paused = true;
