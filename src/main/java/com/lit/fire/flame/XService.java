@@ -35,7 +35,9 @@ public class XService implements SocialMediaScanner {
     // tasks (search + refreshMetrics) on top of the still-running ones, so after a few hours
     // multiple refreshMetrics jobs run concurrently and deadlock on overlapping x_posts rows.
     private final java.util.concurrent.atomic.AtomicBoolean initialized = new java.util.concurrent.atomic.AtomicBoolean(false);
-    private final TrackedEntityScheduler entitySchedule = new TrackedEntityScheduler("Aura-X", 300);
+    private final TrackedEntityScheduler entitySchedule;
+    // False under x.provider=release-day-api: XApifyService refreshes likes/replies/views for all movies.
+    private final boolean refreshEnabled;
     // Set by XProviderFailover / XApiFirstFailover while X is on Apify: no polls, no refresh.
     private volatile boolean paused;
     private static String ACCESS_TOKEN;
@@ -58,6 +60,19 @@ public class XService implements SocialMediaScanner {
     // Max length of the recent-search `query` operator string (Basic access caps at 512 chars).
     // An entity with more keywords than fit is split across multiple OR'd search calls.
     private static final int MAX_QUERY_CHARS = 512;
+
+    public XService() {
+        this(TrackedEntityScheduler.ReleaseDayScope.ALL, true);
+    }
+
+    /**
+     * @param scope   which tracked movies this scanner polls (by release date)
+     * @param refresh whether it also runs the likes/replies/views refresh
+     */
+    XService(TrackedEntityScheduler.ReleaseDayScope scope, boolean refresh) {
+        this.entitySchedule = new TrackedEntityScheduler("Aura-X", 300, scope);
+        this.refreshEnabled = refresh;
+    }
 
     private static void loadConfig() throws Exception {
         Properties properties = new Properties();
@@ -427,17 +442,19 @@ public class XService implements SocialMediaScanner {
             try {
                 loadConfig();
                 System.out.println("Initializing X Search...");
-                // Metrics refresh across previously-collected posts (tiered policy in SQL), every
-                // x.refresh.interval.hours (8 by default, same as XApifyService).
-                long refreshEvery = Math.max(1, AppProperties.getIntProperty("x.refresh.interval.hours", 8)) * 3600L;
-                scheduler.scheduleAtFixedRate(() -> {
-                    if (paused) return;
-                    try {
-                        refreshMetrics();
-                    } catch (Exception e) {
-                        System.err.println("refreshMetrics failed: " + e.getMessage());
-                    }
-                }, 600, refreshEvery, TimeUnit.SECONDS);
+                if (refreshEnabled) {
+                    // Metrics refresh across previously-collected posts (tiered policy in SQL), every
+                    // x.refresh.interval.hours (8 by default, same as XApifyService).
+                    long refreshEvery = Math.max(1, AppProperties.getIntProperty("x.refresh.interval.hours", 8)) * 3600L;
+                    scheduler.scheduleAtFixedRate(() -> {
+                        if (paused) return;
+                        try {
+                            refreshMetrics();
+                        } catch (Exception e) {
+                            System.err.println("refreshMetrics failed: " + e.getMessage());
+                        }
+                    }, 600, refreshEvery, TimeUnit.SECONDS);
+                }
             } catch (Exception e) {
                 System.err.println("An unrecoverable error occurred during the process.");
                 e.printStackTrace();

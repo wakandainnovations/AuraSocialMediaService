@@ -55,4 +55,18 @@ public class TrackedEntitySchedulerTest extends TestCase {
         // The day before it waits only until release-day midnight.
         assertEquals(14 * H, scheduler.nextDelay(4 * H, wednesdayRelease, ist("2026-11-24T10:00")));
     }
+
+    public void testReleaseDayScope() {
+        LocalDate release = LocalDate.parse("2026-12-04");
+        LocalDate dayBefore = release.minusDays(1);
+        TrackedEntityScheduler.ReleaseDayScope only = TrackedEntityScheduler.ReleaseDayScope.RELEASE_DAY_ONLY;
+        TrackedEntityScheduler.ReleaseDayScope except = TrackedEntityScheduler.ReleaseDayScope.EXCEPT_RELEASE_DAY;
+        assertTrue(only.includes(release, release));
+        assertFalse(only.includes(release, dayBefore));
+        assertFalse(only.includes(null, release));
+        assertFalse(except.includes(release, release));
+        assertTrue(except.includes(release, dayBefore));
+        assertTrue(except.includes(null, release));
+        assertTrue(TrackedEntityScheduler.ReleaseDayScope.ALL.includes(release, release));
+    }
 }

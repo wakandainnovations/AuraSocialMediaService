@@ -67,10 +67,11 @@ public class MovieBackfillService {
         sleep();
 
         // X backfill only exists through the Apify scraper (the official API's search covers the last 7
-        // days, which the scheduled scan already reads), so it only runs when x.provider=apify (the
-        // default). With "api" or "api-apify" the X API is the main source and backfill skips X.
+        // days, which the scheduled scan already reads), so it only runs when Apify is the main X
+        // source (x.provider=apify or release-day-api). With "api" or "api-apify" backfill skips X.
         String xProvider = AppProperties.getProperty("x.provider");
-        boolean xApify = xProvider == null || xProvider.trim().equalsIgnoreCase("apify");
+        boolean xApify = xProvider == null || xProvider.trim().equalsIgnoreCase("apify")
+                || xProvider.trim().equalsIgnoreCase("release-day-api");
         if (AppProperties.isPlatformEnabled("x") && !xApify) {
             System.out.println("[MovieBackfill] X skipped: x.provider=" + xProvider.trim() + ", and the scheduled X scan covers the last 7 days.");
         }

@@ -85,13 +85,22 @@ public class XApifyService implements SocialMediaScanner {
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(4);
     // See XService: Main re-invokes scan() hourly, so one-time setup must not re-register the refresh.
     private final AtomicBoolean initialized = new AtomicBoolean(false);
-    private final TrackedEntityScheduler entitySchedule = new TrackedEntityScheduler("Aura-X/Apify", 300);
+    private final TrackedEntityScheduler entitySchedule;
     // Set by XProviderFailover while the X API covers for the scraper: no polls, no refresh.
     private volatile boolean paused;
 
     // Why the scraper can't search right now (null when it can). Set when a run comes back empty
     // with an error in its log (e.g. "Search is temporarily unavailable"), cleared by a working probe().
     private static volatile String outageReason;
+
+    public XApifyService() {
+        this(TrackedEntityScheduler.ReleaseDayScope.ALL);
+    }
+
+    /** @param scope which tracked movies this scanner polls (by release date); the refresh covers all. */
+    XApifyService(TrackedEntityScheduler.ReleaseDayScope scope) {
+        this.entitySchedule = new TrackedEntityScheduler("Aura-X/Apify", 300, scope);
+    }
 
     /** Thrown when the scraper's run "succeeded" but its log shows it couldn't search. */
     static final class ScraperUnavailableException extends Exception {

@@ -55,8 +55,32 @@ import java.util.concurrent.TimeUnit;
  * An entity already scheduled with the same keywords is left alone, so calling sync repeatedly
  * (Main re-invokes scan() hourly) never stacks duplicate polls. Interval state is in memory, so a
  * restart puts every entity back on the base interval.
+ *
+ * <p>A {@link ReleaseDayScope} narrows which tracked entities a scheduler polls by their release
+ * date (IST): x.provider=release-day-api polls a movie through the X API on its release date only,
+ * and through Apify on every other day of its window. An entity that leaves the scope is skipped at
+ * fire time and dropped at the next sync; one that enters it is queued at the next (hourly) sync.
  */
 class TrackedEntityScheduler {
+
+    /** Which tracked entities, by release date, this scheduler polls. */
+    enum ReleaseDayScope {
+        /** Every tracked entity. */
+        ALL,
+        /** Only entities whose release date is today (IST). */
+        RELEASE_DAY_ONLY,
+        /** Every entity except those whose release date is today (IST). */
+        EXCEPT_RELEASE_DAY;
+
+        boolean includes(LocalDate releaseDate, LocalDate today) {
+            boolean releaseDay = releaseDate != null && releaseDate.equals(today);
+            return switch (this) {
+                case ALL -> true;
+                case RELEASE_DAY_ONLY -> releaseDay;
+                case EXCEPT_RELEASE_DAY -> !releaseDay;
+            };
+        }
+    }
 
     /** What one entity's poll found. */
     record PollResult(int newItems, boolean capped, boolean skipped, boolean failed) {
@@ -100,6 +124,7 @@ class TrackedEntityScheduler {
 
     private final String label;
     private final long maxInitialDelaySeconds;
+    private final ReleaseDayScope scope;
     private final long baseIntervalSeconds;
     private final long maxIntervalSeconds;
     private final long skipRetrySeconds;
@@ -110,8 +135,13 @@ class TrackedEntityScheduler {
     private final Map<String, EntityPoll> scheduled = new HashMap<>();
 
     TrackedEntityScheduler(String label, long maxInitialDelaySeconds) {
+        this(label, maxInitialDelaySeconds, ReleaseDayScope.ALL);
+    }
+
+    TrackedEntityScheduler(String label, long maxInitialDelaySeconds, ReleaseDayScope scope) {
         this.label = label;
         this.maxInitialDelaySeconds = maxInitialDelaySeconds;
+        this.scope = scope;
         this.baseIntervalSeconds = Math.max(1, AppProperties.getIntProperty("polling.base.interval.hours", 4)) * 3600L;
         this.maxIntervalSeconds = Math.max(baseIntervalSeconds,
                 AppProperties.getIntProperty("polling.max.interval.hours", 24) * 3600L);
@@ -140,6 +170,14 @@ class TrackedEntityScheduler {
         for (JsonObject q : TrackedReleaseSource.loadInputQueries()) {
             byEntity.computeIfAbsent(q.get("entity").getAsString(), k -> new ArrayList<>()).add(q);
         }
+        // Entities tracked but outside this scheduler's release-day scope today.
+        LocalDate today = TrackedReleaseSource.today();
+        Set<String> outOfScope = new java.util.HashSet<>();
+        byEntity.entrySet().removeIf(e -> {
+            boolean out = !scope.includes(releaseDateOf(e.getValue()), today);
+            if (out) outOfScope.add(e.getKey());
+            return out;
+        });
 
         // Cancel entities that are no longer active (excluded, window ended) or whose keywords changed.
         scheduled.entrySet().removeIf(e -> {
@@ -148,7 +186,8 @@ class TrackedEntityScheduler {
             if (!keep) {
                 e.getValue().cancel();
                 System.out.println("[" + label + "] Stopped polling '" + e.getKey() + "'"
-                        + (current == null ? " (no longer tracked)." : " (keywords changed; rescheduling)."));
+                        + (outOfScope.contains(e.getKey()) ? " (" + scopeReason() + ")."
+                        : current == null ? " (no longer tracked)." : " (keywords changed; rescheduling)."));
             } else {
                 e.getValue().releaseDate = releaseDateOf(current); // an admin may have moved it
             }
@@ -175,6 +214,10 @@ class TrackedEntityScheduler {
         scheduled.values().forEach(EntityPoll::cancel);
         System.out.println("[" + label + "] Stopped polling " + scheduled.size() + " entit(ies).");
         scheduled.clear();
+    }
+
+    private String scopeReason() {
+        return scope == ReleaseDayScope.RELEASE_DAY_ONLY ? "not its release date" : "its release date";
     }
 
     /** Next adaptive interval after a poll, given the current one. */
@@ -269,8 +312,10 @@ class TrackedEntityScheduler {
             // not only at the next sync (which cancels the poll).
             List<Due> due = new ArrayList<>();
             List<EntityPoll> polled = new ArrayList<>();
+            LocalDate today = TrackedReleaseSource.today();
             for (EntityPoll p : batch) {
-                if (!TrackedReleaseSource.isActive(p.entity)) {
+                // Out of scope (e.g. its release date just began or ended): skipped; the next sync drops it.
+                if (!scope.includes(p.releaseDate, today) || !TrackedReleaseSource.isActive(p.entity)) {
                     p.finish(skipRetrySeconds);
                     continue;
                 }
