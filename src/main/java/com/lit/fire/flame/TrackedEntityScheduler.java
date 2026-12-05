@@ -132,6 +132,8 @@ class TrackedEntityScheduler {
     private volatile ReleaseDayScope scope;
     // > 0: a capped poll shortens the interval (halving, floored here) instead of backing off.
     private long cappedMinIntervalSeconds;
+    // > 0: every successful poll is followed by exactly this interval (no adaptive or daily rules).
+    private long fixedIntervalSeconds;
     private final long baseIntervalSeconds;
     private final long maxIntervalSeconds;
     private final long skipRetrySeconds;
@@ -224,6 +226,15 @@ class TrackedEntityScheduler {
         return this;
     }
 
+    /**
+     * Polls every entity exactly every {@code seconds} after a successful poll, ignoring the
+     * adaptive back-off and the daily-days rule (InstagramApifyService: once a day per movie).
+     */
+    TrackedEntityScheduler fixedInterval(long seconds) {
+        this.fixedIntervalSeconds = Math.max(60, seconds);
+        return this;
+    }
+
     /** Changes which entities are polled; takes effect before each poll and at the next sync. */
     void setScope(ReleaseDayScope scope) {
         this.scope = scope;
@@ -243,6 +254,7 @@ class TrackedEntityScheduler {
 
     /** Next adaptive interval after a poll, given the current one. */
     long nextInterval(long currentSeconds, PollResult result) {
+        if (fixedIntervalSeconds > 0) return fixedIntervalSeconds;
         if (result.capped() && cappedMinIntervalSeconds > 0) {
             return Math.max(cappedMinIntervalSeconds, Math.min(currentSeconds, baseIntervalSeconds) / 2);
         }
@@ -253,6 +265,7 @@ class TrackedEntityScheduler {
 
     /** Delay until the next poll, applying the daily-days rule to the adaptive interval. */
     long nextDelay(long adaptiveSeconds, LocalDate releaseDate, ZonedDateTime nowIst) {
+        if (fixedIntervalSeconds > 0) return adaptiveSeconds;
         LocalDate today = nowIst.toLocalDate();
         if (!isDailyDay(today, releaseDate)) return adaptiveSeconds;
         // Never sleep past the start of the next day that isn't a daily day (within 7 days).

@@ -82,4 +82,12 @@ public class TrackedEntitySchedulerTest extends TestCase {
         assertEquals(4 * H, api.nextInterval(1 * H, PollResult.of(3)));
         assertEquals(8 * H, api.nextInterval(4 * H, PollResult.of(3)));
     }
+
+    public void testFixedIntervalIgnoresAdaptiveAndDailyRules() {
+        TrackedEntityScheduler daily = new TrackedEntityScheduler("test", 0).fixedInterval(24 * H);
+        assertEquals(24 * H, daily.nextInterval(24 * H, PollResult.of(500)));
+        assertEquals(24 * H, daily.nextInterval(24 * H, PollResult.of(0)));
+        // Thursday 10:00 still waits the full 24h (no Friday-midnight cut).
+        assertEquals(24 * H, daily.nextDelay(24 * H, null, ist("2026-11-26T10:00")));
+    }
 }

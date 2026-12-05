@@ -48,7 +48,11 @@ public class InstagramApifyService implements SocialMediaScanner {
     private static final String PLATFORM = "instagram";
     // A single thread, so this scanner's Actor runs never overlap.
     private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
-    private final TrackedEntityScheduler entitySchedule = new TrackedEntityScheduler("Apify/Instagram", 300);
+    // Instagram runs are the most expensive per post, so each movie is scraped at most once every
+    // instagram.poll.interval.hours (24): a fixed schedule here, plus a check against the saved
+    // last-fetch time in poll() so a restart doesn't scrape a movie again early.
+    private final TrackedEntityScheduler entitySchedule = new TrackedEntityScheduler("Apify/Instagram", 300)
+            .fixedInterval(pollIntervalHours() * 3600L);
 
     private static int numberOfPosts;
 
@@ -349,8 +353,12 @@ public class InstagramApifyService implements SocialMediaScanner {
     public void scan() {
         numberOfPosts = AppProperties.getIntProperty("number.of.posts", 10);
         // Runs on every scan() (Main calls it hourly) to pick up tracking changes; each entity is
-        // polled on TrackedEntityScheduler's adaptive interval (4h, backing off to 24h when quiet).
+        // polled once every instagram.poll.interval.hours (24).
         entitySchedule.sync(scheduler, InstagramApifyService::poll);
+    }
+
+    private static int pollIntervalHours() {
+        return Math.max(1, AppProperties.getIntProperty("instagram.poll.interval.hours", 24));
     }
 
     // One entity's scheduled poll: how many new posts were saved, or SKIPPED.
@@ -367,6 +375,14 @@ public class InstagramApifyService implements SocialMediaScanner {
         // On failure the cursor is left unchanged, so nothing is skipped.
         Instant lastFetch = DatabaseService.getLastFetchTime(PLATFORM, entity);
         Instant scanStart = Instant.now();
+        // Once a day per movie, also across restarts (the schedule itself is in memory). A skipped
+        // poll costs nothing and re-checks after polling.skip.retry.minutes.
+        Instant due = lastFetch == null ? null : lastFetch.plusSeconds(pollIntervalHours() * 3600L);
+        if (due != null && scanStart.isBefore(due)) {
+            System.out.println("[Apify/Instagram] Skipping '" + entity + "' (last scraped " + lastFetch
+                    + "; next allowed at " + due + ").");
+            return TrackedEntityScheduler.PollResult.SKIPPED;
+        }
         int saved = search(entity, keywords, category, numberOfPosts, lastFetch);
         DatabaseService.updateLastFetchTime(PLATFORM, entity, scanStart);
         return TrackedEntityScheduler.PollResult.of(saved);
