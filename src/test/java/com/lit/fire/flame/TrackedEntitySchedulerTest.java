@@ -69,4 +69,17 @@ public class TrackedEntitySchedulerTest extends TestCase {
         assertTrue(except.includes(null, release));
         assertTrue(TrackedEntityScheduler.ReleaseDayScope.ALL.includes(release, release));
     }
+
+    public void testCappedPollTightensDownToFloorWhenEnabled() {
+        TrackedEntityScheduler api = new TrackedEntityScheduler("test", 0).tightenWhenCapped(H);
+        assertEquals(2 * H, api.nextInterval(4 * H, PollResult.of(100, true)));
+        assertEquals(1 * H, api.nextInterval(2 * H, PollResult.of(100, true)));
+        assertEquals(1 * H, api.nextInterval(1 * H, PollResult.of(100, true)));
+        // A capped poll after a long quiet stretch starts from the base interval.
+        assertEquals(2 * H, api.nextInterval(16 * H, PollResult.of(100, true)));
+        // Uncapped: back to the usual cycle, never below the base.
+        assertEquals(4 * H, api.nextInterval(1 * H, PollResult.of(50)));
+        assertEquals(4 * H, api.nextInterval(1 * H, PollResult.of(3)));
+        assertEquals(8 * H, api.nextInterval(4 * H, PollResult.of(3)));
+    }
 }

@@ -70,7 +70,12 @@ public class XService implements SocialMediaScanner {
      * @param refresh whether it also runs the likes/replies/views refresh
      */
     XService(TrackedEntityScheduler.ReleaseDayScope scope, boolean refresh) {
-        this.entitySchedule = new TrackedEntityScheduler("Aura-X", 300, scope);
+        // A search returns at most number.of.posts (100) posts, newest first, and the next poll starts
+        // after the newest one, so whatever else was posted in the gap is never read. A poll that
+        // fills the page therefore polls sooner (4h -> 2h -> 1h), never more often than
+        // x.api.capped.min.interval.minutes (60).
+        this.entitySchedule = new TrackedEntityScheduler("Aura-X", 300, scope)
+                .tightenWhenCapped(Math.max(1, AppProperties.getIntProperty("x.api.capped.min.interval.minutes", 60)) * 60L);
         this.refreshEnabled = refresh;
     }
 

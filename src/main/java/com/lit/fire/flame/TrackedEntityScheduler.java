@@ -32,7 +32,11 @@ import java.util.concurrent.TimeUnit;
  *       interval, up to {@code polling.max.interval.hours} (default 24h). Paid scrapers charge per
  *       run whatever they find, so quiet movies are polled less.</li>
  *   <li>A poll that hit the scraper's result cap ({@link PollResult#capped}, e.g. X's
- *       x.apify.max_items) also backs off: such polls are the most expensive ones.</li>
+ *       x.apify.max_items) also backs off: such polls are the most expensive ones. A scheduler
+ *       built with {@link #tightenWhenCapped} (XService: the X API returns at most 100 posts per
+ *       search and the rest of the gap is never read) instead halves the interval, starting from
+ *       no more than the base, down to that floor (1h) - the only way an entity polls more often
+ *       than the base interval.</li>
  *   <li>A busy poll resets it to the base interval.</li>
  *   <li>On {@code polling.daily.days} (default Monday-Thursday, IST) other than the movie's own
  *       release date, the movie is polled once every {@code polling.daily.interval.hours} (24h)
@@ -126,6 +130,8 @@ class TrackedEntityScheduler {
     private final long maxInitialDelaySeconds;
     // Volatile: XReleaseDaySplit widens Apify's scope while the X API has no credits.
     private volatile ReleaseDayScope scope;
+    // > 0: a capped poll shortens the interval (halving, floored here) instead of backing off.
+    private long cappedMinIntervalSeconds;
     private final long baseIntervalSeconds;
     private final long maxIntervalSeconds;
     private final long skipRetrySeconds;
@@ -209,6 +215,15 @@ class TrackedEntityScheduler {
         }
     }
 
+    /**
+     * Makes a capped poll shorten the interval instead of backing it off: half of the current
+     * interval (or of the base, if longer), never below {@code minIntervalSeconds}.
+     */
+    TrackedEntityScheduler tightenWhenCapped(long minIntervalSeconds) {
+        this.cappedMinIntervalSeconds = Math.max(60, Math.min(minIntervalSeconds, baseIntervalSeconds));
+        return this;
+    }
+
     /** Changes which entities are polled; takes effect before each poll and at the next sync. */
     void setScope(ReleaseDayScope scope) {
         this.scope = scope;
@@ -228,8 +243,12 @@ class TrackedEntityScheduler {
 
     /** Next adaptive interval after a poll, given the current one. */
     long nextInterval(long currentSeconds, PollResult result) {
+        if (result.capped() && cappedMinIntervalSeconds > 0) {
+            return Math.max(cappedMinIntervalSeconds, Math.min(currentSeconds, baseIntervalSeconds) / 2);
+        }
         if (result.newItems() >= busyMinNewItems && !result.capped()) return baseIntervalSeconds;
-        return Math.min(maxIntervalSeconds, currentSeconds * 2);
+        // Never below the base: only capped polls (above) go under it.
+        return Math.min(maxIntervalSeconds, Math.max(baseIntervalSeconds, currentSeconds * 2));
     }
 
     /** Delay until the next poll, applying the daily-days rule to the adaptive interval. */
