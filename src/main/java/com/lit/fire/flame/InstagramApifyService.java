@@ -351,7 +351,9 @@ public class InstagramApifyService implements SocialMediaScanner {
 
     @Override
     public void scan() {
-        numberOfPosts = AppProperties.getIntProperty("number.of.posts", 10);
+        // Its own limit, not number.of.posts (shared with the X API, which caps at 100): one scrape a
+        // day has to cover what used to be several.
+        numberOfPosts = AppProperties.getIntProperty("instagram.results_limit", 1000);
         // Runs on every scan() (Main calls it hourly) to pick up tracking changes; each entity is
         // polled once every instagram.poll.interval.hours (24).
         entitySchedule.sync(scheduler, InstagramApifyService::poll);
@@ -368,7 +370,6 @@ public class InstagramApifyService implements SocialMediaScanner {
             System.out.println("[Apify/Instagram] Skipping '" + entity + "' (awaiting relevance check).");
             return TrackedEntityScheduler.PollResult.SKIPPED;
         }
-        System.out.println("[Apify/Instagram] Processing entity: " + entity + " -> keywords " + keywords);
         // This Actor has no server-side date filter, so it always returns (and bills) up to
         // numberOfPosts items regardless of what's new - the notOlderThan filter only avoids
         // re-saving posts already stored. Polling quiet movies less often is the cost lever here.
@@ -383,6 +384,7 @@ public class InstagramApifyService implements SocialMediaScanner {
                     + "; next allowed at " + due + ").");
             return TrackedEntityScheduler.PollResult.SKIPPED;
         }
+        System.out.println("[Apify/Instagram] Processing entity: " + entity + " -> keywords " + keywords);
         int saved = search(entity, keywords, category, numberOfPosts, lastFetch);
         DatabaseService.updateLastFetchTime(PLATFORM, entity, scanStart);
         return TrackedEntityScheduler.PollResult.of(saved);
