@@ -234,6 +234,15 @@ public class YouTubeMain implements SocialMediaScanner {
         }
     }
 
+    // CommentSnippet.authorChannelId is typed Object; the API returns {"value": "UC..."}.
+    private static String authorChannelId(Object raw) {
+        if (raw instanceof java.util.Map) {
+            Object value = ((java.util.Map<?, ?>) raw).get("value");
+            return value != null ? value.toString() : null;
+        }
+        return raw != null ? raw.toString() : null;
+    }
+
     // Builds the OR'd video-search query for a set of keywords. YouTube's `q` uses '|' for OR.
     private static String buildQuery(List<String> keywords) {
         return keywords.size() == 1 ? keywords.get(0) : String.join("|", keywords);
@@ -251,6 +260,10 @@ public class YouTubeMain implements SocialMediaScanner {
             commentJson.addProperty("comment_id", commentThread.getId());
             commentJson.addProperty("text", snippet.getTextDisplay());
             commentJson.addProperty("author", snippet.getAuthorDisplayName());
+            String channelId = authorChannelId(snippet.getAuthorChannelId());
+            if (channelId != null) {
+                commentJson.addProperty("author_channel_id", channelId);
+            }
             commentJson.addProperty("likes_count", snippet.getLikeCount());
             commentJson.addProperty("reply_count", commentThread.getSnippet().getTotalReplyCount());
             commentJson.addProperty("published_at", snippet.getPublishedAt().toString());

@@ -198,6 +198,10 @@ public class XService implements SocialMediaScanner {
                     String authorName = (user != null) ? user.get("name").getAsString() : "Unknown";
 
                     post.addProperty("author", authorName);
+                    post.addProperty("author_id", authorId);
+                    if (user != null) {
+                        post.addProperty("author_username", username);
+                    }
                     String permalink = "https://twitter.com/" + username + "/status/" + post.get("id").getAsString();
                     post.addProperty("permalink", permalink);
 

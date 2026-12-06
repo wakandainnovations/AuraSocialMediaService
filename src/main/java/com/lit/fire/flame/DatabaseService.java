@@ -73,6 +73,15 @@ public class DatabaseService {
     // Nullable setters for source-specific columns (e.g. Apify-only fields) that native scanners'
     // post objects never populate. Missing/null JSON keys become a real SQL NULL rather than a
     // synthetic 0/false, since "not provided by this source" and "confirmed zero/false" differ.
+    // https://x.com/<handle>/status/<id> -> <handle>; same rule as V11's backfill.
+    static String handleFromPermalink(String permalink) {
+        if (permalink == null) {
+            return null;
+        }
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("^https?://[^/]+/([^/]+)/status/").matcher(permalink);
+        return m.find() ? m.group(1) : null;
+    }
+
     private static void setNullableString(PreparedStatement pstmt, int index, JsonObject obj, String key) throws SQLException {
         if (obj.has(key) && !obj.get(key).isJsonNull()) {
             pstmt.setString(index, obj.get(key).getAsString());
@@ -111,8 +120,8 @@ public class DatabaseService {
     // Columns after comments_count are Apify-sourced extras; native (Graph API) posts leave them NULL.
     public static void saveInstagramPosts(JsonArray posts, String entity, List<String> keywords, String category) throws Exception {
         String sql = "INSERT INTO instagram_posts (id, text, media_type, media_url, permalink, timestamp, entity, keyword, sentiment_category, author, like_count, comments_count, " +
-                "shortcode, product_type, author_id, author_full_name, author_is_verified, author_follower_count, video_url, duration_seconds, hashtags, mentions, is_paid_partnership, views, reshare_count, location_name) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+                "shortcode, product_type, author_id, author_full_name, author_is_verified, author_follower_count, video_url, duration_seconds, hashtags, mentions, is_paid_partnership, views, reshare_count, location_name, language) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, entity_language(?)) " +
                 "ON CONFLICT (id) DO UPDATE SET like_count = EXCLUDED.like_count, comments_count = EXCLUDED.comments_count, " +
                 "views = EXCLUDED.views, reshare_count = EXCLUDED.reshare_count";
 
@@ -155,6 +164,7 @@ public class DatabaseService {
                 setNullableInt(pstmt, 24, post, "views");
                 setNullableInt(pstmt, 25, post, "reshare_count");
                 setNullableString(pstmt, 26, post, "location_name");
+                pstmt.setString(27, entity);
 
                 pstmt.addBatch();
             }
@@ -201,7 +211,8 @@ public class DatabaseService {
     // the entity's keywords actually appear in the tweet text (comma-joined), falling back to the
     // entity name if none match literally.
     public static void saveXPosts(JsonArray posts, String entity, List<String> keywords, String category) throws Exception {
-        String sql = "INSERT INTO x_posts (id, text, created_at, entity, keyword, sentiment_category, permalink, author, likes_count, comment_count, views_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (id) DO NOTHING";
+        String sql = "INSERT INTO x_posts (id, text, created_at, entity, keyword, sentiment_category, permalink, author, likes_count, comment_count, views_count, " +
+                "author_id, author_username, language) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, entity_language(?)) ON CONFLICT (id) DO NOTHING";
 
         try (Connection conn = getConnection();
              PreparedStatement pstmt = conn.prepareStatement(sql)) {
@@ -255,6 +266,12 @@ public class DatabaseService {
                 pstmt.setInt(9, post.has("likes_count") ? post.get("likes_count").getAsInt() : 0);
                 pstmt.setInt(10, post.has("comment_count") ? post.get("comment_count").getAsInt() : 0);
                 pstmt.setInt(11, post.has("views_count") ? post.get("views_count").getAsInt() : 0);
+                setNullableString(pstmt, 12, post, "author_id");
+                String authorUsername = post.has("author_username") && !post.get("author_username").isJsonNull()
+                        ? post.get("author_username").getAsString()
+                        : handleFromPermalink(post.has("permalink") ? post.get("permalink").getAsString() : null);
+                pstmt.setString(13, authorUsername);
+                pstmt.setString(14, entity);
 
                 pstmt.addBatch();
                 savedPosts++;
@@ -280,8 +297,8 @@ public class DatabaseService {
         // same physical comment reaching us from two different sources - the native Data API and
         // the Apify fallback don't share a comment-id scheme, so their "id" values differ even for
         // the same comment). See content_hash(...) below and V5__add_youtube_comment_dedup_and_backoff.sql.
-        String sql = "INSERT INTO youtube_comments (id, video_id, video_title, text, author, published_at, permalink, entity, keyword, sentiment_category, content_hash) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING";
+        String sql = "INSERT INTO youtube_comments (id, video_id, video_title, text, author, published_at, permalink, entity, keyword, sentiment_category, content_hash, " +
+                "author_channel_id, language, likes_count, reply_count) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, entity_language(?), ?, ?) ON CONFLICT DO NOTHING";
 
         try (Connection conn = getConnection();
              PreparedStatement pstmt = conn.prepareStatement(sql)) {
@@ -307,6 +324,10 @@ public class DatabaseService {
                 pstmt.setString(9, matchedKeywords(text, entity, keywords));
                 pstmt.setString(10, category);
                 pstmt.setString(11, contentHash(videoId, entity, author, text));
+                setNullableString(pstmt, 12, comment, "author_channel_id");
+                pstmt.setString(13, entity);
+                setNullableInt(pstmt, 14, comment, "likes_count");
+                setNullableInt(pstmt, 15, comment, "reply_count");
 
                 pstmt.addBatch();
             }
@@ -392,8 +413,8 @@ public class DatabaseService {
     // Columns after num_comments are Apify-sourced extras; native (OAuth search) posts leave them NULL.
     public static void saveRedditPosts(JsonArray posts, String entity, List<String> keywords, String category) throws Exception {
         String sql = "INSERT INTO reddit_posts (id, title, text, created_at, entity, keyword, sentiment_category, permalink, author, score, num_comments, " +
-                "flair, post_type, community_name, subreddit_subscribers, upvote_ratio, nsfw, spoiler, locked, stickied, total_awards_received, gilded, domain, word_count, author_flair_text) " +
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) " +
+                "flair, post_type, community_name, subreddit_subscribers, upvote_ratio, nsfw, spoiler, locked, stickied, total_awards_received, gilded, domain, word_count, author_flair_text, language) " +
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, entity_language(?)) " +
                 "ON CONFLICT (id) DO UPDATE SET score = EXCLUDED.score, num_comments = EXCLUDED.num_comments, " +
                 "upvote_ratio = EXCLUDED.upvote_ratio, total_awards_received = EXCLUDED.total_awards_received, gilded = EXCLUDED.gilded";
 
@@ -435,6 +456,7 @@ public class DatabaseService {
                 setNullableString(pstmt, 23, post, "domain");
                 setNullableInt(pstmt, 24, post, "word_count");
                 setNullableString(pstmt, 25, post, "author_flair_text");
+                pstmt.setString(26, entity);
 
                 pstmt.addBatch();
             }

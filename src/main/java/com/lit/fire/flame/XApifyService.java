@@ -860,6 +860,16 @@ public class XApifyService implements SocialMediaScanner {
         }
 
         post.addProperty("author", resolveAuthor(item));
+        // Unique identity for per-language audience counts (the display name above isn't unique).
+        JsonObject authorObj = item.has("author") && item.get("author").isJsonObject() ? item.getAsJsonObject("author") : item;
+        String authorUserName = stringOrNull(authorObj, "userName");
+        if (authorUserName != null) {
+            post.addProperty("author_username", authorUserName);
+        }
+        String authorId = stringOrNull(authorObj, "id");
+        if (authorId != null && authorObj != item) {
+            post.addProperty("author_id", authorId);
+        }
         post.addProperty("likes_count", intOrDefault(item, "likeCount", 0));
         post.addProperty("comment_count", intOrDefault(item, "replyCount", 0));
         post.addProperty("views_count", viewCount(item));

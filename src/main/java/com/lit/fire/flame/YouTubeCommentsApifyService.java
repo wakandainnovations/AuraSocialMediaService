@@ -95,6 +95,10 @@ public class YouTubeCommentsApifyService {
             doc.addProperty("comment_id", commentId);
             doc.addProperty("text", text);
             doc.addProperty("author", firstNonNull(item, "author", "authorText", "authorName"));
+            String authorChannelId = stringOrNull(item, "authorChannelId");
+            if (authorChannelId != null) {
+                doc.addProperty("author_channel_id", authorChannelId);
+            }
             doc.addProperty("likes_count", longOrDefault(item, "voteCount", 0));
             doc.addProperty("reply_count", longOrDefault(item, "replyCount", 0));
             doc.addProperty("published_at", resolvePublishedAt(item));
