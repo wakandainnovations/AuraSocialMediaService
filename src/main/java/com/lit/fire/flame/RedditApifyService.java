@@ -69,7 +69,7 @@ public class RedditApifyService implements SocialMediaScanner {
         System.out.println("[Apify/Reddit] Searching entity '" + entity + "' -> keywords " + keywords);
 
         JsonArray queries = new JsonArray();
-        keywords.forEach(queries::add);
+        keywords.forEach(k -> queries.add(toRedditQuery(k)));
 
         JsonObject actorInput = new JsonObject();
         actorInput.add("queries", queries);
@@ -95,6 +95,7 @@ public class RedditApifyService implements SocialMediaScanner {
         System.out.println("[Apify/Reddit] '" + entity + "' returned " + items.size() + " item(s).");
 
         JsonArray posts = new JsonArray();
+        int unrelated = 0;
         for (JsonElement el : items) {
             JsonObject item = el.getAsJsonObject();
             String kind = stringOrNull(item, "kind");
@@ -102,15 +103,73 @@ public class RedditApifyService implements SocialMediaScanner {
                 continue; // Only posts map to DatabaseService.saveRedditPosts(...)'s schema.
             }
             JsonObject post = toRedditPost(item);
-            if (post != null) {
-                posts.add(post);
+            if (post == null) {
+                continue;
             }
+            if (!mentionsAnyKeyword(stringOrNull(post, "title"), stringOrNull(post, "text"), keywords)) {
+                unrelated++;
+                continue;
+            }
+            posts.add(post);
+        }
+        if (unrelated > 0) {
+            System.out.println("[Apify/Reddit] '" + entity + "': dropped " + unrelated + " post(s) that never name the film.");
         }
 
         if (posts.size() > 0) {
             DatabaseService.saveRedditPosts(posts, entity, keywords, category);
         }
         return posts;
+    }
+
+    /**
+     * A keyword as a Reddit search query. Reddit matches an unquoted multi-word query word by word, so
+     * "Many Many Happy Returns Movie" brought back r/omad, r/medicare and r/BreakUps posts that merely
+     * contained "many" or "happy". Quoting makes it a phrase search. Single words (the hashtag forms,
+     * e.g. ManyManyHappyReturnsMovie) and already-quoted keywords are passed through unchanged.
+     */
+    static String toRedditQuery(String keyword) {
+        String k = keyword.trim();
+        if (k.isEmpty() || !k.matches(".*\\s.*") || (k.startsWith("\"") && k.endsWith("\""))) {
+            return k;
+        }
+        return "\"" + k.replace("\"", "") + "\"";
+    }
+
+    /**
+     * Whether a post names the film: one of the entity's keywords, without a trailing "Movie"/"Film",
+     * appears in the title or body as whole words ("Marriage Party" in "Marriage Party review"), or
+     * inside one hashtag-style word ("#MarriagePartyMovie"). Case and punctuation are ignored, so
+     * "Mr Jack" matches the keyword "Mr. Jack Movie". The search can still return posts that never
+     * mention the film (the Actor or Reddit ignoring the phrase quotes); those are not saved.
+     */
+    static boolean mentionsAnyKeyword(String title, String body, List<String> keywords) {
+        String text = " " + normalize((title == null ? "" : title) + " " + (body == null ? "" : body)) + " ";
+        String[] tokens = text.trim().split(" ");
+        for (String keyword : keywords) {
+            String name = normalize(keyword).replaceAll("( (movie|film))+$", "").trim();
+            if (name.isEmpty()) {
+                continue;
+            }
+            if (text.contains(" " + name + " ")) {
+                return true;
+            }
+            String compact = name.replace(" ", "");
+            for (String token : tokens) {
+                if (token.contains(compact)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    // Lower case; every run of characters that aren't letters, digits or combining marks becomes one space;
+    // doubled vowels become single, since transliterated titles are spelled both ways ("Makkal Kaavalan"
+    // and "makkal kavalan").
+    private static String normalize(String s) {
+        return s.toLowerCase(java.util.Locale.ROOT).replaceAll("[^\\p{L}\\p{N}\\p{M}]+", " ")
+                .replaceAll("([aeiou])\\1+", "$1").trim();
     }
 
     /**
