@@ -353,7 +353,7 @@ public class InstagramApifyService implements SocialMediaScanner {
     public void scan() {
         // Its own limit, not number.of.posts (shared with the X API, which caps at 100): one scrape a
         // day has to cover what used to be several.
-        numberOfPosts = AppProperties.getIntProperty("instagram.results_limit", 1000);
+        numberOfPosts = AppProperties.getIntProperty("instagram.results_limit", 100);
         // Runs on every scan() (Main calls it hourly) to pick up tracking changes; each entity is
         // polled once every instagram.poll.interval.hours (24).
         entitySchedule.sync(scheduler, InstagramApifyService::poll);
