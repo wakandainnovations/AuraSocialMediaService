@@ -2248,6 +2248,7 @@ zone
 # posts that just use the word, so it gets the " Movie" suffix like an English common word. Add a word when a
 # vernacular title's posts turn out to be mostly off-topic (analyser content_intent 'irrelevant').
 # Tamil
+arivu
 naan
 nee
 avan
